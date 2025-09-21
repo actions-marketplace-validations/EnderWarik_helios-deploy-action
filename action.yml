@@ -1,0 +1,89 @@
+name: "Deploy to Helios (password)"
+description: "Деплой статического сайта на Helios (ITMO) в ~/public_html по SSH  с использованием пароля."
+author: "Alex Xela"
+
+branding:
+  icon: "upload-cloud"
+  color: "blue"
+
+inputs:
+  helios_user:
+    description: "Логин на Helios (sXXXXXX)"
+    required: true
+  helios_password:
+    description: "Пароль на Helios"
+    required: true
+  website_dir:
+    description: "Локальная папка со статикой (будет развернута в ~/public_html)"
+    required: false
+    default: "site/output"
+  clean:
+    description: "Очистить ~/public_html перед развёртыванием (true/false)"
+    required: false
+    default: "true"
+  helios_host:
+    description: "Helios host"
+    required: false
+    default: "helios.cs.ifmo.ru"
+  helios_port:
+    description: "Helios SSH port"
+    required: false
+    default: "2222"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Check website dir exists
+      shell: bash
+      run: |
+        if [ ! -d "${{ inputs.website_dir }}" ]; then
+          echo "❌ Папка '${{ inputs.website_dir }}' не найдена"
+          exit 1
+        fi
+
+    - name: Pack website into tar.gz
+      shell: bash
+      run: |
+        tar -czf site.tgz -C "${{ inputs.website_dir }}" .
+
+    - name: Install sshpass
+      shell: bash
+      run: |
+        sudo apt-get update -y
+        sudo apt-get install -y sshpass
+
+    - name: Add host key (known_hosts)
+      shell: bash
+      run: |
+        mkdir -p ~/.ssh
+        ssh-keyscan -p "${{ inputs.helios_port }}" "${{ inputs.helios_host }}" >> ~/.ssh/known_hosts
+
+    - name: Upload archive
+      shell: bash
+      env:
+        HELIOS_USER: ${{ inputs.helios_user }}
+        HELIOS_PASSWORD: ${{ inputs.helios_password }}
+        HELIOS_HOST: ${{ inputs.helios_host }}
+        HELIOS_PORT: ${{ inputs.helios_port }}
+      run: |
+        sshpass -p "${HELIOS_PASSWORD}" scp -P "${HELIOS_PORT}" site.tgz "${HELIOS_USER}@${HELIOS_HOST}:~/"
+
+    - name: Deploy (unpack to ~/public_html)
+      shell: bash
+      env:
+        HELIOS_USER: ${{ inputs.helios_user }}
+        HELIOS_PASSWORD: ${{ inputs.helios_password }}
+        HELIOS_HOST: ${{ inputs.helios_host }}
+        HELIOS_PORT: ${{ inputs.helios_port }}
+        CLEAN: ${{ inputs.clean }}
+      run: |
+        sshpass -p "${HELIOS_PASSWORD}" ssh -p "${HELIOS_PORT}" "${HELIOS_USER}@${HELIOS_HOST}" "
+          set -e
+          mkdir -p ~/public_html
+          if [ \"${CLEAN}\" = \"true\" ]; then
+            rm -rf ~/public_html/*
+          fi
+          tar -xzf ~/site.tgz -C ~/public_html
+          rm -f ~/site.tgz
+        "
+        echo "✅ Деплой завершён. URL: https://se.ifmo.ru/~${{ inputs.helios_user }}/"
